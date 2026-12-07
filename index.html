@@ -120,7 +120,7 @@ function pAdd(){
   ${unpaid.length?`<div class="card"><h3>🔔 Sắp đến hạn thanh toán</h3>${unpaid.map(f=>`<div class="item"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)} · ${dueTxt(f)}</div></div><button class="btn sm ok" onclick="payFixed(${f.id})">Đã trả</button></div>`).join('')}</div>`:''}
   <div class="card"><h3>Vừa ghi</h3>${recent.length?recent.map(txRow).join(''):'<p class="muted small">Chưa có khoản nào tháng này.</p>'}</div>`;
 }
-const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}${t.receipt?` <a href="#" onclick="viewRc('${esc(t.receipt)}');return false">📷</a>`:''}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
+const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}${t.receipt?' <span title="Em ghi từ ảnh">📷</span>':''}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
 
 window.addTx = async () => {
   const n=money($('#amt').value); if(!(n>0)) return toast('Nhập số tiền, vd 45k');
