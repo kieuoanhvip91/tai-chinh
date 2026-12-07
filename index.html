@@ -61,7 +61,7 @@ async function load(){
   const [y,m]=S.month.split('-').map(Number), end=new Date(y,m,1).toISOString().slice(0,10);
   const [a,b] = await Promise.all([
     sb.from('fin_tx').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false}),
-    sb.from('fin_fixed').select('*').order('active',{ascending:false}).order('due_day')]);
+    sb.from('fin_fixed').select('*').order('active',{ascending:false}).order('due',{nullsFirst:false})]);
   err(a.error); err(b.error); S.tx=a.data; S.fixed=b.data;
 }
 const refresh = async () => { await load(); render(); };
@@ -86,9 +86,15 @@ window.shiftMonth = k => { const [y,m]=S.month.split('-').map(Number), d=new Dat
 
 // Cố định: số tiền quy ra tháng; đã trả tháng này = có giao dịch fixed_id trong tháng
 const monthly = f => f.cycle==='Năm' ? f.amount/12 : f.amount;
-const paidIds = () => new Set(S.tx.filter(t=>t.fixed_id).map(t=>t.fixed_id));
-// Gói năm chỉ tính "cần trả" ở tháng tạo/đến hạn: đơn giản hoá → gói năm không nhắc theo tháng
-const dueThisMonth = () => S.fixed.filter(f=>f.active && f.cycle==='Tháng');
+// Ngày đến hạn: trả xong tự lùi sang kỳ sau (tháng/năm), giữ ngày gốc, kẹp cuối tháng (31 → 28/30)
+const addCycle = (iso,cyc) => { const [y,m,d]=iso.split('-').map(Number), k=cyc==='Năm'?12:1,
+  last=new Date(y,m-1+k+1,0).getDate(), x=new Date(y,m-1+k,Math.min(d,last));
+  return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'); };
+const daysLeft = iso => Math.round((new Date(iso)-new Date(today()))/864e5);
+const dueTxt = f => { if(!f.due) return ''; const n=daysLeft(f.due), dm=f.due.split('-').reverse().join('/');
+  return `<span style="color:${n<0?'var(--red)':n<=3?'var(--act-dk)':'inherit'};font-weight:${n<=3?700:400}">Hạn ${dm} · ${n<0?'quá '+(-n)+' ngày':n===0?'hôm nay':'còn '+n+' ngày'}</span>`; };
+// Nhắc: khoản đến hạn trong 7 ngày tới hoặc đã quá hạn
+const dueSoon = () => S.fixed.filter(f=>f.active && f.due && daysLeft(f.due)<=7);
 
 function render(){
   $('#tab').innerHTML = PAGES.map(([k,i,l])=>`<button class="${S.page===k?'on':''}" onclick="go('${k}')"><b>${i}</b>${l}</button>`).join('');
@@ -97,7 +103,7 @@ function render(){
 }
 
 function pAdd(){
-  const paid=paidIds(), unpaid=S.month===today().slice(0,7) ? dueThisMonth().filter(f=>!paid.has(f.id)) : [];
+  const unpaid=dueSoon();
   const recent=S.tx.slice(0,8);
   return `<h1>Ghi khoản chi</h1>
   <div class="card">
@@ -106,7 +112,7 @@ function pAdd(){
     <div class="g2"><input id="note" class="in" placeholder="Ghi chú (tuỳ chọn)" onkeydown="event.key==='Enter'&&addTx()"><input id="day" class="in" type="date" value="${today()}"></div>
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addTx()">Lưu</button>
   </div>
-  ${unpaid.length?`<div class="card"><h3>🔔 Khoản cố định tháng này chưa ghi</h3>${unpaid.map(f=>`<div class="item"><div><b>${esc(f.name)}</b><div class="small muted">${f.due_day?'Ngày '+f.due_day+' · ':''}${vnd(f.amount)}</div></div><button class="btn sm ok" onclick="payFixed(${f.id})">Đã trả</button></div>`).join('')}</div>`:''}
+  ${unpaid.length?`<div class="card"><h3>🔔 Sắp đến hạn thanh toán</h3>${unpaid.map(f=>`<div class="item"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)} · ${dueTxt(f)}</div></div><button class="btn sm ok" onclick="payFixed(${f.id})">Đã trả</button></div>`).join('')}</div>`:''}
   <div class="card"><h3>Vừa ghi</h3>${recent.length?recent.map(txRow).join(''):'<p class="muted small">Chưa có khoản nào tháng này.</p>'}</div>`;
 }
 const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
@@ -118,7 +124,9 @@ window.addTx = async () => {
 };
 window.delTx = async id => { if(!confirm('Xoá khoản này?')) return; err((await sb.from('fin_tx').delete().eq('id',id)).error); await refresh(); };
 window.payFixed = async id => { const f=S.fixed.find(x=>x.id===id);
-  err((await sb.from('fin_tx').insert({amount:f.amount,cat:f.cat,note:f.name,fixed_id:f.id,d:today()})).error); toast('Đã ghi '+f.name); await refresh(); };
+  err((await sb.from('fin_tx').insert({amount:f.amount,cat:f.cat,note:f.name,fixed_id:f.id,d:today()})).error);
+  if(f.due) err((await sb.from('fin_fixed').update({due:addCycle(f.due,f.cycle)}).eq('id',id)).error);
+  toast('Đã ghi '+f.name); await refresh(); };
 
 function pMonth(){
   const [y,m]=S.month.split('-'), tot=S.tx.reduce((s,t)=>s+ +t.amount,0);
@@ -141,21 +149,22 @@ function pFixed(){
     <div class="g2" style="margin-top:8px"><input id="famt" class="in" inputmode="decimal" placeholder="Số tiền (vd 500k)">
       <select id="fcycle" class="in"><option>Tháng</option><option>Năm</option></select></div>
     <div class="g2" style="margin-top:8px"><select id="fcat" class="in">${FCATS.map(c=>`<option>${c}</option>`).join('')}</select>
-      <input id="fday" class="in" type="number" min="1" max="31" placeholder="Ngày trả (1–31)"></div>
+      <label class="small muted">Ngày đến hạn tiếp theo<input id="fday" class="in" type="date"></label></div>
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addFixed()">Thêm</button></div>
-  <div class="card"><h3>Danh sách</h3>${S.fixed.map(f=>`<div class="item" style="${f.active?'':'opacity:.5'}"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)}/${f.cycle.toLowerCase()} · ${esc(f.cat)}${f.due_day?' · ngày '+f.due_day:''}${f.active?'':' · đã huỷ'}</div></div>
+  <div class="card"><h3>Danh sách</h3>${S.fixed.map(f=>`<div class="item" style="${f.active?'':'opacity:.5'}"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)}/${f.cycle.toLowerCase()} · ${esc(f.cat)}${f.active?'':' · đã huỷ'}</div>${f.active&&f.due?`<div class="small">${dueTxt(f)}</div>`:''}</div>
     <div class="row"><button class="btn sm" onclick="toggleFixed(${f.id},${!f.active})">${f.active?'Huỷ gói':'Dùng lại'}</button><button class="del" onclick="delFixed(${f.id})">✕</button></div></div>`).join('')||'<p class="muted small">Chưa có khoản nào.</p>'}</div>
   <p class="small muted" style="text-align:center"><a href="#" onclick="logout();return false">Đăng xuất</a></p>`;
 }
 window.addFixed = async () => {
-  const name=$('#fname').value.trim(), n=money($('#famt').value), day=+$('#fday').value||null;
+  const name=$('#fname').value.trim(), n=money($('#famt').value), due=$('#fday').value||null;
   if(!name||!(n>0)) return toast('Nhập tên và số tiền');
-  err((await sb.from('fin_fixed').insert({name,amount:n,cycle:$('#fcycle').value,cat:$('#fcat').value,due_day:day&&day>=1&&day<=31?day:null})).error);
+  err((await sb.from('fin_fixed').insert({name,amount:n,cycle:$('#fcycle').value,cat:$('#fcat').value,due})).error);
   toast('Đã thêm '+name); await refresh();
 };
 window.toggleFixed = async (id,v) => { err((await sb.from('fin_fixed').update({active:v}).eq('id',id)).error); await refresh(); };
 window.delFixed = async id => { if(!confirm('Xoá hẳn khoản này? (Lịch sử chi vẫn giữ)')) return; err((await sb.from('fin_fixed').delete().eq('id',id)).error); await refresh(); };
 
+console.assert(addCycle('2026-01-31','Tháng')==='2026-02-28' && addCycle('2026-12-15','Tháng')==='2027-01-15' && addCycle('2028-02-29','Năm')==='2029-02-28', 'addCycle');
 console.assert(money('45k')===45000 && money('1.2tr')===1200000 && money('120.000')===120000 && isNaN(money('abc')), 'money parse');
 </script>
 </body>
