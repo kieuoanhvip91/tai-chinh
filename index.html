@@ -53,16 +53,17 @@ const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toIS
 // "50k" → 50000, "1.5tr" → 1500000, "120.000" → 120000
 const money = s => { s=String(s).trim().toLowerCase().replace(/\s/g,''); const m=s.match(/^([\d.,]+)(k|tr|m)?$/); if(!m) return NaN;
   let n = m[2] ? parseFloat(m[1].replace(',','.')) : parseFloat(m[1].replace(/[.,]/g,'')); return n*(m[2]==='k'?1e3:m[2]?1e6:1); };
-const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[]};
+const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[]};
 const toast = t => { const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),1800); };
 const err = e => { if(e){ toast('Lỗi: '+e.message); throw e; } };
 
 async function load(){
   const [y,m]=S.month.split('-').map(Number), end=new Date(y,m,1).toISOString().slice(0,10);
-  const [a,b] = await Promise.all([
+  const [a,b,c] = await Promise.all([
     sb.from('fin_tx').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false}),
-    sb.from('fin_fixed').select('*').order('active',{ascending:false}).order('due',{nullsFirst:false})]);
-  err(a.error); err(b.error); S.tx=a.data; S.fixed=b.data;
+    sb.from('fin_fixed').select('*').order('active',{ascending:false}).order('due',{nullsFirst:false}),
+    sb.from('fin_receipt').select('*').neq('status','Xong').order('id')]);
+  err(a.error); err(b.error); err(c.error); S.tx=a.data; S.fixed=b.data; S.rc=c.data;
 }
 const refresh = async () => { await load(); render(); };
 
@@ -112,16 +113,32 @@ function pAdd(){
     <div class="g2"><input id="note" class="in" placeholder="Ghi chú (tuỳ chọn)" onkeydown="event.key==='Enter'&&addTx()"><input id="day" class="in" type="date" value="${today()}"></div>
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addTx()">Lưu</button>
   </div>
+  <div class="card"><h3>📷 Gửi ảnh hoá đơn</h3><p class="small muted" style="margin:0 0 8px">Chụp bill/màn hình chuyển khoản. Em đọc và ghi giúp trong ngày.</p>
+    <label class="btn" style="display:block;text-align:center">Chọn / chụp ảnh<input type="file" accept="image/*" multiple class="hidden" onchange="upRc(this)"></label>
+    ${S.rc.map(r=>`<div class="item"><div class="small">${r.status==='Lỗi'?'⚠️ '+esc(r.msg||'Em không đọc được'):'⏳ Chờ em đọc'} · ${new Date(r.created_at).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div><div class="row"><button class="btn sm" onclick="viewRc('${esc(r.path)}')">Xem</button><button class="del" onclick="delRc(${r.id},'${esc(r.path)}')">✕</button></div></div>`).join('')}
+  </div>
   ${unpaid.length?`<div class="card"><h3>🔔 Sắp đến hạn thanh toán</h3>${unpaid.map(f=>`<div class="item"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)} · ${dueTxt(f)}</div></div><button class="btn sm ok" onclick="payFixed(${f.id})">Đã trả</button></div>`).join('')}</div>`:''}
   <div class="card"><h3>Vừa ghi</h3>${recent.length?recent.map(txRow).join(''):'<p class="muted small">Chưa có khoản nào tháng này.</p>'}</div>`;
 }
-const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
+const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}${t.receipt?` <a href="#" onclick="viewRc('${esc(t.receipt)}');return false">📷</a>`:''}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
 
 window.addTx = async () => {
   const n=money($('#amt').value); if(!(n>0)) return toast('Nhập số tiền, vd 45k');
   const {error}=await sb.from('fin_tx').insert({amount:n,cat:S.cat,note:$('#note').value.trim()||null,d:$('#day').value||today()});
   err(error); toast('Đã lưu '+vnd(n)); await refresh();
 };
+// Ảnh: thu nhỏ còn cạnh dài 1600px (JPEG) cho nhẹ, tải lên bucket riêng tư, tạo dòng chờ
+const shrink = f => new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>{ const k=Math.min(1,1600/Math.max(i.width,i.height)), c=document.createElement('canvas');
+  c.width=i.width*k; c.height=i.height*k; c.getContext('2d').drawImage(i,0,0,c.width,c.height); URL.revokeObjectURL(i.src); c.toBlob(ok,'image/jpeg',.85); }; i.onerror=no; i.src=URL.createObjectURL(f); });
+window.upRc = async el => { const fs=[...el.files]; if(!fs.length) return; toast('Đang gửi '+fs.length+' ảnh…');
+  for(const f of fs){ const path=Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.jpg';
+    err((await sb.storage.from('fin-receipts').upload(path,await shrink(f),{contentType:'image/jpeg'})).error);
+    err((await sb.from('fin_receipt').insert({path})).error); }
+  toast('Đã gửi, em sẽ ghi trong ngày'); await refresh(); };
+window.viewRc = async path => { const w=open('about:blank'); const {data,error}=await sb.storage.from('fin-receipts').createSignedUrl(path,300);
+  if(error){ w?.close(); return err(error); } if(w) w.location=data.signedUrl; else location.href=data.signedUrl; };
+window.delRc = async (id,path) => { if(!confirm('Xoá ảnh này?')) return; await sb.storage.from('fin-receipts').remove([path]);
+  err((await sb.from('fin_receipt').delete().eq('id',id)).error); await refresh(); };
 window.delTx = async id => { if(!confirm('Xoá khoản này?')) return; err((await sb.from('fin_tx').delete().eq('id',id)).error); await refresh(); };
 window.payFixed = async id => { const f=S.fixed.find(x=>x.id===id);
   err((await sb.from('fin_tx').insert({amount:f.amount,cat:f.cat,note:f.name,fixed_id:f.id,d:today()})).error);
