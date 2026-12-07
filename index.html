@@ -53,19 +53,25 @@ const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toIS
 // "50k" → 50000, "1.5tr" → 1500000, "120.000" → 120000
 const money = s => { s=String(s).trim().toLowerCase().replace(/\s/g,''); const m=s.match(/^([\d.,]+)(k|tr|m)?$/); if(!m) return NaN;
   let n = m[2] ? parseFloat(m[1].replace(',','.')) : parseFloat(m[1].replace(/[.,]/g,'')); return n*(m[2]==='k'?1e3:m[2]?1e6:1); };
-const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[], fund:[], fk:'Chi tiêu', mv:[]};
+const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[], fund:[], fk:'Chi tiêu', mv:[], adj:[], open:0};
 const toast = t => { const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),1800); };
 const err = e => { if(e){ toast('Lỗi: '+e.message); throw e; } };
 
 async function load(){
   const [y,m]=S.month.split('-').map(Number), end=new Date(y,m,1).toISOString().slice(0,10);
-  const [a,b,c,f,g] = await Promise.all([
+  const ms=S.month+'-01';
+  const [a,b,c,f,g,h,pt,pm] = await Promise.all([
     sb.from('fin_tx').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false}),
     sb.from('fin_fixed').select('*').order('active',{ascending:false}).order('due',{nullsFirst:false}),
     sb.from('fin_receipt').select('*').neq('status','Xong').order('id'),
     sb.from('fin_fund').select('*').order('kind').order('value',{ascending:false}),
-    sb.from('fin_move').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false})]);
-  err(a.error); err(b.error); err(c.error); err(f.error); err(g.error); S.mv=g.data; S.tx=a.data; S.fixed=b.data; S.rc=c.data; S.fund=f.data;
+    sb.from('fin_move').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false}),
+    sb.from('fin_adj').select('*').lt('d',end).order('d',{ascending:false}),
+    sb.from('fin_tx').select('amount').lt('d',ms),
+    sb.from('fin_move').select('amount').eq('kind','Rút').lt('d',ms)]);
+  err(a.error); err(b.error); err(c.error); err(f.error); err(g.error); [h,pt,pm].forEach(x=>err(x.error));
+  const sum=r=>r.reduce((s,x)=>s+ +x.amount,0); S.adj=h.data.filter(x=>x.d>=ms);
+  S.open=sum(h.data.filter(x=>x.d<ms))+sum(pm.data)-sum(pt.data); S.mv=g.data; S.tx=a.data; S.fixed=b.data; S.rc=c.data; S.fund=f.data;
 }
 const refresh = async () => { await load(); render(); };
 
@@ -153,9 +159,13 @@ function pMonth(){
   const cats=Object.entries(by).sort((a,b)=>b[1]-a[1]);
   const fixedMonthly=S.fixed.filter(f=>f.active).reduce((s,f)=>s+monthly(f),0);
   const thu=S.mv.filter(x=>x.kind==='Rút'), tt=thu.reduce((s,x)=>s+ +x.amount,0), sp=S.fund.filter(f=>f.kind==='Chi tiêu');
-  const last=thu[0]?.amount||'';
+  const last=thu[0]?.amount||'', ta=S.adj.reduce((s,x)=>s+ +x.amount,0), rest=S.open+tt+ta-tot, cur=S.month===today().slice(0,7);
   return `<div class="row" style="justify-content:space-between"><button class="btn sm" onclick="shiftMonth(-1)">‹</button><h1 style="margin:0">Tháng ${+m}/${y}</h1><button class="btn sm" onclick="shiftMonth(1)">›</button></div>
-  <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><div><div class="muted small">Thu</div><b style="color:var(--mint)">${vnd(tt)}</b></div><div><div class="muted small">Chi</div><b style="color:var(--red)">${vnd(tot)}</b></div><div><div class="muted small">Còn lại</div><b>${vnd(tt-tot)}</b></div></div></div>
+  <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><div><div class="muted small">Dư đầu tháng</div><b>${vnd(S.open)}</b></div><div><div class="muted small">Thu</div><b style="color:var(--mint)">${vnd(tt+ta)}</b></div><div><div class="muted small">Chi</div><b style="color:var(--red)">${vnd(tot)}</b></div></div>
+    <div class="row" style="justify-content:space-between;margin-top:10px;border-top:1px dashed #ddd;padding-top:10px"><span class="muted small">Còn lại (theo app)</span><b class="big" style="margin:0">${vnd(rest)}</b></div>
+    ${cur?`<div class="g2" style="margin-top:10px"><input id="real" class="in" inputmode="decimal" placeholder="Số dư thật trong TK"><button class="btn" onclick="recon(${rest})">Đối chiếu</button></div>
+    <p class="small muted" style="margin:6px 0 0">Mở app ngân hàng xem số dư, nhập vào. Thiếu thì ghi thành "Chi chưa nhớ", dư thì ghi thành "Dư chưa tính".</p>`:''}
+    ${S.adj.map(x=>`<div class="item"><div><b>+${vnd(x.amount)}</b> · ${esc(x.note||'')}<div class="small muted">${x.d.split('-').reverse().slice(0,2).join('/')}</div></div><button class="del" onclick="delAdj(${x.id})">✕</button></div>`).join('')}</div>
   <div class="card"><h3>💰 Thu cố định</h3><p class="small muted" style="margin:0 0 8px">Khoản lấy từ quỹ chi tiêu để tiêu trong tháng. Quỹ tự trừ.</p>
     ${sp.length?`<div class="g2"><input id="tamt" class="in" inputmode="decimal" placeholder="Số tiền (vd 8tr)" value="${last}"><select id="tfund" class="in">${sp.map(f=>`<option value="${f.id}">${esc(f.name)} (${vnd(f.value)})</option>`).join('')}</select></div>
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addThu()">Ghi thu</button>`:'<p class="small">Chưa có quỹ chi tiêu. Tạo ở tab 🏦 Quỹ trước.</p>'}
@@ -228,6 +238,12 @@ const mv = async (fund_id,kind,amount,note=null) => { err((await sb.from('fin_mo
 window.addThu = async () => { const n=money($('#tamt').value), f=S.fund.find(x=>x.id==$('#tfund').value);
   if(!(n>0)) return toast('Nhập số tiền'); if(n>f.value) return toast('Quỹ chỉ còn '+vnd(f.value));
   await mv(f.id,'Rút',n,'Thu cố định'); toast('Đã ghi thu, quỹ còn '+vnd(f.value-n)); await refresh(); };
+window.recon = async rest => { const v=$('#real').value.trim(); if(!v) return toast('Nhập số dư thật'); const d=money(v)-rest;
+  if(!Number.isFinite(d)) return toast('Số không hợp lệ'); if(Math.abs(d)<1) return toast('Khớp rồi ✓');
+  if(!confirm(d<0?`Thiếu ${vnd(-d)}. Ghi thành chi "Chi chưa nhớ"?`:`Dư ${vnd(d)}. Ghi thành "Dư chưa tính"?`)) return;
+  err((d<0?await sb.from('fin_tx').insert({amount:-d,cat:'Khác',note:'Chi chưa nhớ (đối chiếu)',d:today()}):await sb.from('fin_adj').insert({amount:d,note:'Dư chưa tính (đối chiếu)',d:today()})).error);
+  toast('Đã khớp số dư'); await refresh(); };
+window.delAdj = async id => { if(!confirm('Xoá khoản này?')) return; err((await sb.from('fin_adj').delete().eq('id',id)).error); await refresh(); };
 window.topUp = async id => { const f=S.fund.find(x=>x.id===id), v=prompt(`Nạp thêm vào "${f.name}" (vd 10tr)`); if(!v) return;
   const n=money(v); if(!(n>0)) return toast('Số tiền không hợp lệ'); await mv(id,'Nạp',n); toast('Đã nạp '+vnd(n)); await refresh(); };
 window.delMv = async id => { if(!confirm('Xoá khoản này? Quỹ sẽ được hoàn lại.')) return; err((await sb.from('fin_move').delete().eq('id',id)).error); await refresh(); };
