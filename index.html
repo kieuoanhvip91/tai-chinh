@@ -44,8 +44,8 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 // Khoá publishable công khai; dữ liệu bảo vệ bằng RLS is_owner() (chỉ email chủ).
 const sb = createClient('https://adfbdlrdjnuppooizigv.supabase.co', 'sb_publishable_MuRXH0X6Ml3jUgzl2XGg9w_lQKFbY6K');
 const OWNER = 'kieuoanh0912@gmail.com';
-const CATS = ['Ăn uống','Mua sắm','App & dịch vụ','Khoá học','Đi lại','Gia đình','Khác'];
-const FCATS = ['App & dịch vụ','Khoá học','Gia đình','Khác'];
+const CATS = ['Ăn uống','Mua sắm','App & dịch vụ','Khoá học','Con','Du lịch','Gia đình','Khác'];
+const FCATS = ['App & dịch vụ','Khoá học','Con','Gia đình','Khác'];
 const $ = s => document.querySelector(s);
 const vnd = n => Math.round(n).toLocaleString('vi-VN')+'đ';
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
