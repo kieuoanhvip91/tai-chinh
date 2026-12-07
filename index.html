@@ -123,7 +123,7 @@ function pAdd(){
   </div>
   <div class="card"><h3>📷 Gửi ảnh hoá đơn</h3><p class="small muted" style="margin:0 0 8px">Chụp bill/màn hình chuyển khoản. Em đọc và ghi giúp trong ngày.</p>
     <label class="btn" style="display:block;text-align:center">Chọn / chụp ảnh<input type="file" accept="image/*" multiple class="hidden" onchange="upRc(this)"></label>
-    ${S.rc.map(r=>`<div class="item"><div class="small">${r.status==='Lỗi'?'⚠️ '+esc(r.msg||'Em không đọc được'):'⏳ Chờ em đọc'} · ${new Date(r.created_at).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div><div class="row"><button class="btn sm" onclick="viewRc('${esc(r.path)}')">Xem</button><button class="del" onclick="delRc(${r.id},'${esc(r.path)}')">✕</button></div></div>`).join('')}
+    ${S.rc.filter(r=>r.kind!=='Ngân hàng').map(r=>`<div class="item"><div class="small">${r.status==='Lỗi'?'⚠️ '+esc(r.msg||'Em không đọc được'):'⏳ Chờ em đọc'} · ${new Date(r.created_at).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div><div class="row"><button class="btn sm" onclick="viewRc('${esc(r.path)}')">Xem</button><button class="del" onclick="delRc(${r.id},'${esc(r.path)}')">✕</button></div></div>`).join('')}
   </div>
   ${unpaid.length?`<div class="card"><h3>🔔 Sắp đến hạn thanh toán</h3>${unpaid.map(f=>`<div class="item"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)} · ${dueTxt(f)}</div></div><button class="btn sm ok" onclick="payFixed(${f.id})">Đã trả</button></div>`).join('')}</div>`:''}
   <div class="card"><h3>Vừa ghi</h3>${recent.length?recent.map(txRow).join(''):'<p class="muted small">Chưa có khoản nào tháng này.</p>'}</div>`;
@@ -138,11 +138,11 @@ window.addTx = async () => {
 // Ảnh: thu nhỏ còn cạnh dài 1600px (JPEG) cho nhẹ, tải lên bucket riêng tư, tạo dòng chờ
 const shrink = f => new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>{ const k=Math.min(1,1600/Math.max(i.width,i.height)), c=document.createElement('canvas');
   c.width=i.width*k; c.height=i.height*k; c.getContext('2d').drawImage(i,0,0,c.width,c.height); URL.revokeObjectURL(i.src); c.toBlob(ok,'image/jpeg',.85); }; i.onerror=no; i.src=URL.createObjectURL(f); });
-window.upRc = async el => { const fs=[...el.files]; if(!fs.length) return; toast('Đang gửi '+fs.length+' ảnh…');
+window.upRc = async (el,kind='Hoá đơn') => { const fs=[...el.files]; if(!fs.length) return; toast('Đang gửi '+fs.length+' ảnh…');
   for(const f of fs){ const path=Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.jpg';
     err((await sb.storage.from('fin-receipts').upload(path,await shrink(f),{contentType:'image/jpeg'})).error);
-    err((await sb.from('fin_receipt').insert({path})).error); }
-  toast('Đã gửi, em sẽ ghi trong ngày'); await refresh(); };
+    err((await sb.from('fin_receipt').insert({path,kind})).error); }
+  toast(kind==='Ngân hàng'?'Đã gửi, em sẽ đối soát':'Đã gửi, em sẽ ghi trong ngày'); await refresh(); };
 window.viewRc = async path => { const w=open('about:blank'); const {data,error}=await sb.storage.from('fin-receipts').createSignedUrl(path,300);
   if(error){ w?.close(); return err(error); } if(w) w.location=data.signedUrl; else location.href=data.signedUrl; };
 window.delRc = async (id,path) => { if(!confirm('Xoá ảnh này?')) return; await sb.storage.from('fin-receipts').remove([path]);
@@ -216,6 +216,9 @@ function pFund(){
     <div class="g2" style="margin-top:8px">${S.fk==='Đầu tư'?'<input id="ucost" class="in" inputmode="decimal" placeholder="Vốn bỏ vào">':''}<input id="uval" class="in" inputmode="decimal" placeholder="${S.fk==='Đầu tư'?'Giá trị hiện tại':'Số dư hiện tại'}"></div>
     <input id="unote" class="in" style="margin-top:8px" placeholder="Ghi chú (tuỳ chọn: lãi suất, kỳ hạn…)">
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addFund()">Thêm</button></div>
+  <div class="card"><h3>🏧 Ảnh ngân hàng để đối soát</h3><p class="small muted" style="margin:0 0 8px">Chụp màn hình lịch sử giao dịch/số dư. Em đối chiếu với app rồi xoá ảnh.</p>
+    <label class="btn" style="display:block;text-align:center">Chọn / chụp ảnh<input type="file" accept="image/*" multiple class="hidden" onchange="upRc(this,'Ngân hàng')"></label>
+    ${S.rc.filter(r=>r.kind==='Ngân hàng').map(r=>`<div class="item"><div class="small">${r.status==='Lỗi'?'⚠️ '+esc(r.msg||'Em không đọc được'):'⏳ Chờ em đối soát'} · ${new Date(r.created_at).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div><div class="row"><button class="btn sm" onclick="viewRc('${esc(r.path)}')">Xem</button><button class="del" onclick="delRc(${r.id},'${esc(r.path)}')">✕</button></div></div>`).join('')}</div>
   ${KINDS.map(k=>{ const L=S.fund.filter(f=>f.kind===k); return L.length?`<div class="card"><h3>${KI[k]} Quỹ ${k.toLowerCase()}</h3>${L.map(f=>`<div class="item"><div><b>${esc(f.name)}</b> · ${vnd(f.value)}
     <div class="small muted">${f.cost>0?'Vốn '+vnd(f.cost)+' · '+gain(f)+' · ':''}cập nhật ${new Date(f.updated_at).toLocaleDateString('vi-VN')}${f.note?' · '+esc(f.note):''}</div>
     ${(L=>L.length?`<div class="small">Tháng này: ${L.map(x=>(x.kind==='Nạp'?'+':'−')+vnd(x.amount)).join(', ')}</div>`:'')(S.mv.filter(x=>x.fund_id===f.id))}</div>
