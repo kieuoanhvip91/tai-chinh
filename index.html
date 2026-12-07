@@ -53,17 +53,18 @@ const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toIS
 // "50k" → 50000, "1.5tr" → 1500000, "120.000" → 120000
 const money = s => { s=String(s).trim().toLowerCase().replace(/\s/g,''); const m=s.match(/^([\d.,]+)(k|tr|m)?$/); if(!m) return NaN;
   let n = m[2] ? parseFloat(m[1].replace(',','.')) : parseFloat(m[1].replace(/[.,]/g,'')); return n*(m[2]==='k'?1e3:m[2]?1e6:1); };
-const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[]};
+const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[], fund:[], fk:'Chi tiêu'};
 const toast = t => { const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),1800); };
 const err = e => { if(e){ toast('Lỗi: '+e.message); throw e; } };
 
 async function load(){
   const [y,m]=S.month.split('-').map(Number), end=new Date(y,m,1).toISOString().slice(0,10);
-  const [a,b,c] = await Promise.all([
+  const [a,b,c,f] = await Promise.all([
     sb.from('fin_tx').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false}),
     sb.from('fin_fixed').select('*').order('active',{ascending:false}).order('due',{nullsFirst:false}),
-    sb.from('fin_receipt').select('*').neq('status','Xong').order('id')]);
-  err(a.error); err(b.error); err(c.error); S.tx=a.data; S.fixed=b.data; S.rc=c.data;
+    sb.from('fin_receipt').select('*').neq('status','Xong').order('id'),
+    sb.from('fin_fund').select('*').order('kind').order('value',{ascending:false})]);
+  err(a.error); err(b.error); err(c.error); err(f.error); S.tx=a.data; S.fixed=b.data; S.rc=c.data; S.fund=f.data;
 }
 const refresh = async () => { await load(); render(); };
 
@@ -79,7 +80,7 @@ sb.auth.onAuthStateChange(async (_e,s) => {
   if(s && !S.booted){ S.booted=1; await refresh(); }
 });
 
-const PAGES=[['add','➕','Ghi chi'],['month','📊','Tháng này'],['fixed','🔁','Cố định']];
+const PAGES=[['add','➕','Ghi chi'],['month','📊','Tháng này'],['fixed','🔁','Cố định'],['fund','🏦','Quỹ']];
 window.go = p => { S.page=p; render(); scrollTo(0,0); };
 window.setCat = c => { S.cat=c; render(); };
 window.shiftMonth = k => { const [y,m]=S.month.split('-').map(Number), d=new Date(y,m-1+k,1);
@@ -99,7 +100,7 @@ const dueSoon = () => S.fixed.filter(f=>f.active && f.due && daysLeft(f.due)<=7)
 
 function render(){
   $('#tab').innerHTML = PAGES.map(([k,i,l])=>`<button class="${S.page===k?'on':''}" onclick="go('${k}')"><b>${i}</b>${l}</button>`).join('');
-  $('#main').innerHTML = ({add:pAdd,month:pMonth,fixed:pFixed})[S.page]();
+  $('#main').innerHTML = ({add:pAdd,month:pMonth,fixed:pFixed,fund:pFund})[S.page]();
   if(S.page==='add') $('#amt')?.focus();
 }
 
@@ -180,6 +181,39 @@ window.addFixed = async () => {
 };
 window.toggleFixed = async (id,v) => { err((await sb.from('fin_fixed').update({active:v}).eq('id',id)).error); await refresh(); };
 window.delFixed = async id => { if(!confirm('Xoá hẳn khoản này? (Lịch sử chi vẫn giữ)')) return; err((await sb.from('fin_fixed').delete().eq('id',id)).error); await refresh(); };
+
+// Quỹ: Đầu tư có vốn (cost) và giá trị hiện tại (value) → lãi/lỗ; quỹ khác chỉ cần số dư (value)
+const KINDS=['Chi tiêu','Đầu tư','Khác'], KI={'Chi tiêu':'💳','Đầu tư':'📈','Khác':'🗂'};
+const gain = f => f.cost>0 ? `<span style="color:${f.value>=f.cost?'var(--mint)':'var(--red)'}">${f.value>=f.cost?'+':'−'}${vnd(Math.abs(f.value-f.cost))} (${((f.value-f.cost)/f.cost*100).toFixed(1)}%)</span>` : '';
+function pFund(){
+  const tot=S.fund.reduce((s,f)=>s+ +f.value,0), inv=S.fund.filter(f=>f.kind==='Đầu tư'&&f.cost>0);
+  const ic=inv.reduce((s,f)=>s+ +f.cost,0), iv=inv.reduce((s,f)=>s+ +f.value,0);
+  return `<h1>Quỹ & tài sản</h1>
+  <div class="card"><div class="muted small">Tổng tài sản hiện có</div><div class="big">${vnd(tot)}</div>
+    ${KINDS.map(k=>`<div class="small muted">${KI[k]} ${k}: ${vnd(S.fund.filter(f=>f.kind===k).reduce((s,f)=>s+ +f.value,0))}</div>`).join('')}
+    ${ic?`<div class="small" style="margin-top:4px">Đầu tư: vốn ${vnd(ic)} → ${vnd(iv)} · ${gain({cost:ic,value:iv})}</div>`:''}</div>
+  <div class="card"><h3>Thêm quỹ</h3>
+    <div class="chips">${KINDS.map(k=>`<button class="chip ${S.fk===k?'on':''}" onclick="S_fk('${k}')">${KI[k]} ${k}</button>`).join('')}</div>
+    <input id="uname" class="in" placeholder="${S.fk==='Đầu tư'?'Đầu tư gì (vd Vàng SJC, CCQ VESAF, Tiết kiệm VCB 6T…)':'Tên (vd Tài khoản VCB, Tiền mặt…)'}">
+    <div class="g2" style="margin-top:8px">${S.fk==='Đầu tư'?'<input id="ucost" class="in" inputmode="decimal" placeholder="Vốn bỏ vào">':''}<input id="uval" class="in" inputmode="decimal" placeholder="${S.fk==='Đầu tư'?'Giá trị hiện tại':'Số dư hiện tại'}"></div>
+    <input id="unote" class="in" style="margin-top:8px" placeholder="Ghi chú (tuỳ chọn: lãi suất, kỳ hạn…)">
+    <button class="btn pri" style="width:100%;margin-top:10px" onclick="addFund()">Thêm</button></div>
+  ${KINDS.map(k=>{ const L=S.fund.filter(f=>f.kind===k); return L.length?`<div class="card"><h3>${KI[k]} Quỹ ${k.toLowerCase()}</h3>${L.map(f=>`<div class="item"><div><b>${esc(f.name)}</b> · ${vnd(f.value)}
+    <div class="small muted">${f.cost>0?'Vốn '+vnd(f.cost)+' · '+gain(f)+' · ':''}cập nhật ${new Date(f.updated_at).toLocaleDateString('vi-VN')}${f.note?' · '+esc(f.note):''}</div></div>
+    <div class="row"><button class="btn sm" onclick="setFund(${f.id})">Cập nhật</button><button class="del" onclick="delFund(${f.id})">✕</button></div></div>`).join('')}</div>`:''; }).join('')}`;
+}
+window.S_fk = k => { S.fk=k; render(); };
+window.addFund = async () => {
+  const name=$('#uname').value.trim(), v=money($('#uval').value), c=$('#ucost')?money($('#ucost').value):NaN;
+  if(!name||!(v>=0)) return toast('Nhập tên và số tiền');
+  err((await sb.from('fin_fund').insert({kind:S.fk,name,value:v,cost:c>=0?c:null,note:$('#unote').value.trim()||null})).error);
+  toast('Đã thêm '+name); await refresh(); };
+window.setFund = async id => { const f=S.fund.find(x=>x.id===id);
+  const v=prompt(`Số tiền hiện tại của "${f.name}" (vd 12tr, 500k)`, f.value); if(v===null) return; const n=money(v);
+  if(!(n>=0)) return toast('Số tiền không hợp lệ'); const u={value:n,updated_at:new Date().toISOString()};
+  if(f.kind==='Đầu tư'){ const c=prompt('Vốn đã bỏ vào (đổi nếu nạp/rút thêm)', f.cost??''); if(c!==null&&c!==''){ const m=money(c); if(m>=0) u.cost=m; } }
+  err((await sb.from('fin_fund').update(u).eq('id',id)).error); toast('Đã cập nhật'); await refresh(); };
+window.delFund = async id => { if(!confirm('Xoá quỹ này?')) return; err((await sb.from('fin_fund').delete().eq('id',id)).error); await refresh(); };
 
 console.assert(addCycle('2026-01-31','Tháng')==='2026-02-28' && addCycle('2026-12-15','Tháng')==='2027-01-15' && addCycle('2028-02-29','Năm')==='2029-02-28', 'addCycle');
 console.assert(money('45k')===45000 && money('1.2tr')===1200000 && money('120.000')===120000 && isNaN(money('abc')), 'money parse');
