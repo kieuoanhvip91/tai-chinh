@@ -159,13 +159,21 @@ function pMonth(){
   const cats=Object.entries(by).sort((a,b)=>b[1]-a[1]);
   const fixedMonthly=S.fixed.filter(f=>f.active).reduce((s,f)=>s+monthly(f),0);
   const thu=S.mv.filter(x=>x.kind==='Rút'), tt=thu.reduce((s,x)=>s+ +x.amount,0), sp=S.fund.filter(f=>f.kind==='Chi tiêu');
+  const sv=S.fund.filter(f=>f.kind!=='Chi tiêu'), nap=S.mv.filter(x=>x.kind==='Nạp'&&sv.some(f=>f.id===x.fund_id)), tn=nap.reduce((s,x)=>s+ +x.amount,0);
   const last=thu[0]?.amount||'', ta=S.adj.reduce((s,x)=>s+ +x.amount,0), rest=S.open+tt+ta-tot, cur=S.month===today().slice(0,7);
   return `<div class="row" style="justify-content:space-between"><button class="btn sm" onclick="shiftMonth(-1)">‹</button><h1 style="margin:0">Tháng ${+m}/${y}</h1><button class="btn sm" onclick="shiftMonth(1)">›</button></div>
   <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><div><div class="muted small">Dư đầu tháng</div><b>${vnd(S.open)}</b></div><div><div class="muted small">Thu</div><b style="color:var(--mint)">${vnd(tt+ta)}</b></div><div><div class="muted small">Chi</div><b style="color:var(--red)">${vnd(tot)}</b></div></div>
+    ${tn?`<div class="small muted" style="margin-top:6px">Tiết kiệm thêm tháng này: <b style="color:var(--mint)">${vnd(tn)}</b></div>`:''}
     <div class="row" style="justify-content:space-between;margin-top:10px;border-top:1px dashed #ddd;padding-top:10px"><span class="muted small">Còn lại (theo app)</span><b class="big" style="margin:0">${vnd(rest)}</b></div>
     ${cur?`<div class="g2" style="margin-top:10px"><input id="real" class="in" inputmode="decimal" placeholder="Số dư thật trong TK"><button class="btn" onclick="recon(${rest})">Đối chiếu</button></div>
     <p class="small muted" style="margin:6px 0 0">Mở app ngân hàng xem số dư, nhập vào. Thiếu thì ghi thành "Chi chưa nhớ", dư thì ghi thành "Dư chưa tính".</p>`:''}
-    ${S.adj.map(x=>`<div class="item"><div><b>+${vnd(x.amount)}</b> · ${esc(x.note||'')}<div class="small muted">${x.d.split('-').reverse().slice(0,2).join('/')}</div></div><button class="del" onclick="delAdj(${x.id})">✕</button></div>`).join('')}</div>
+</div>
+  <div class="card"><h3>📥 Tiền vào</h3><p class="small muted" style="margin:0 0 8px">Tiền chi tiêu: cộng vào Thu tháng này. Tiết kiệm: nạp vào quỹ, không tính vào tiền tiêu.</p>
+    <div class="g2"><input id="iamt" class="in" inputmode="decimal" placeholder="Số tiền (vd 2tr)"><select id="ito" class="in"><option value="">Tiền chi tiêu</option>${sv.map(f=>`<option value="${f.id}">Tiết kiệm → ${esc(f.name)}</option>`).join('')}</select></div>
+    <input id="inote" class="in" style="width:100%;margin-top:8px" placeholder="Nguồn (vd lương, khách trả)">
+    <button class="btn pri" style="width:100%;margin-top:10px" onclick="addIn()">Ghi tiền vào</button>
+    ${S.adj.map(x=>`<div class="item"><div><b style="color:var(--mint)">+${vnd(x.amount)}</b> · Chi tiêu<div class="small muted">${x.d.split('-').reverse().slice(0,2).join('/')}${x.note?' · '+esc(x.note):''}</div></div><button class="del" onclick="delAdj(${x.id})">✕</button></div>`).join('')}
+    ${nap.map(x=>`<div class="item"><div><b style="color:var(--mint)">+${vnd(x.amount)}</b> · Tiết kiệm → ${esc(S.fund.find(f=>f.id===x.fund_id)?.name||'')}<div class="small muted">${x.d.split('-').reverse().slice(0,2).join('/')}${x.note?' · '+esc(x.note):''}</div></div><button class="del" onclick="delMv(${x.id})">✕</button></div>`).join('')}</div>
   <div class="card"><h3>💰 Thu cố định</h3><p class="small muted" style="margin:0 0 8px">Khoản lấy từ quỹ chi tiêu để tiêu trong tháng. Quỹ tự trừ.</p>
     ${sp.length?`<div class="g2"><input id="tamt" class="in" inputmode="decimal" placeholder="Số tiền (vd 8tr)" value="${last}"><select id="tfund" class="in">${sp.map(f=>`<option value="${f.id}">${esc(f.name)} (${vnd(f.value)})</option>`).join('')}</select></div>
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addThu()">Ghi thu</button>`:'<p class="small">Chưa có quỹ chi tiêu. Tạo ở tab 🏦 Quỹ trước.</p>'}
@@ -241,6 +249,10 @@ const mv = async (fund_id,kind,amount,note=null) => { err((await sb.from('fin_mo
 window.addThu = async () => { const n=money($('#tamt').value), f=S.fund.find(x=>x.id==$('#tfund').value);
   if(!(n>0)) return toast('Nhập số tiền'); if(n>f.value) return toast('Quỹ chỉ còn '+vnd(f.value));
   await mv(f.id,'Rút',n,'Thu cố định'); toast('Đã ghi thu, quỹ còn '+vnd(f.value-n)); await refresh(); };
+window.addIn = async () => { const n=money($('#iamt').value), to=$('#ito').value, note=$('#inote').value.trim()||null;
+  if(!(n>0)) return toast('Nhập số tiền');
+  if(to) await mv(+to,'Nạp',n,note); else err((await sb.from('fin_adj').insert({amount:n,note,d:S.month===today().slice(0,7)?today():S.month+'-01'})).error);
+  toast('Đã ghi +'+vnd(n)); await refresh(); };
 window.recon = async rest => { const v=$('#real').value.trim(); if(!v) return toast('Nhập số dư thật'); const d=money(v)-rest;
   if(!Number.isFinite(d)) return toast('Số không hợp lệ'); if(Math.abs(d)<1) return toast('Khớp rồi ✓');
   if(!confirm(d<0?`Thiếu ${vnd(-d)}. Ghi thành chi "Chi chưa nhớ"?`:`Dư ${vnd(d)}. Ghi thành "Dư chưa tính"?`)) return;
