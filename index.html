@@ -24,6 +24,7 @@ button,input,select{font:inherit;color:inherit}.hidden{display:none!important}
 .login{min-height:100vh;display:grid;place-items:center;padding:20px}.login .card{width:100%;max-width:360px;text-align:center}
 .toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:var(--brand);color:#fff;padding:10px 16px;border-radius:12px;z-index:9}
 .del{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px}
+.src{border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13px;padding:6px 0;max-width:230px}
 </style>
 </head>
 <body>
@@ -53,9 +54,9 @@ const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toIS
 // "50k" → 50000, "1.5tr" → 1500000, "120.000" → 120000
 const money = s => { s=String(s).trim().toLowerCase().replace(/\s/g,''); const m=s.match(/^([\d.,]+)(k|tr|m)?$/); if(!m) return NaN;
   let n = m[2] ? parseFloat(m[1].replace(',','.')) : parseFloat(m[1].replace(/[.,]/g,'')); return n*(m[2]==='k'?1e3:m[2]?1e6:1); };
-const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[], fund:[], fk:'Chi tiêu', mv:[], adj:[], open:0};
+const S = {page:'add', month:today().slice(0,7), cat:'Ăn uống', tx:[], fixed:[], rc:[], fund:[], fk:'Chi tiêu', mv:[], adj:[], open:0, src:null};
 const toast = t => { const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),1800); };
-const err = e => { if(e){ toast('Lỗi: '+e.message); throw e; } };
+const err = e => { if(e){ toast(/fin_fund_(value|cost)_check/.test(e.message)?'Quỹ không đủ tiền cho khoản này':/fin_tx_fund_id_fkey/.test(e.message)?'Quỹ này đang có khoản chi, chưa xoá được':'Lỗi: '+e.message); throw e; } };
 
 async function load(){
   const [y,m]=S.month.split('-').map(Number), end=new Date(y,m,1).toISOString().slice(0,10);
@@ -67,12 +68,20 @@ async function load(){
     sb.from('fin_fund').select('*').order('kind').order('value',{ascending:false}),
     sb.from('fin_move').select('*').gte('d',S.month+'-01').lt('d',end).order('d',{ascending:false}).order('id',{ascending:false}),
     sb.from('fin_adj').select('*').lt('d',end).order('d',{ascending:false}),
-    sb.from('fin_tx').select('amount').lt('d',ms),
+    sb.from('fin_tx').select('amount,fund_id').lt('d',ms),
     sb.from('fin_move').select('amount').eq('kind','Rút').lt('d',ms)]);
   err(a.error); err(b.error); err(c.error); err(f.error); err(g.error); [h,pt,pm].forEach(x=>err(x.error));
   const sum=r=>r.reduce((s,x)=>s+ +x.amount,0); S.adj=h.data.filter(x=>x.d>=ms);
-  S.open=sum(h.data.filter(x=>x.d<ms))+sum(pm.data)-sum(pt.data); S.mv=g.data; S.tx=a.data; S.fixed=b.data; S.rc=c.data; S.fund=f.data;
+  S.mv=g.data; S.tx=a.data; S.fixed=b.data; S.rc=c.data; S.fund=f.data;
+  S.open=sum(h.data.filter(x=>x.d<ms))+sum(pm.data)-sum(pt.data.filter(isSp)); // chỉ khoản từ quỹ chi tiêu mới trừ tiền tiêu tháng
 }
+// Quỹ của khoản chi: quỹ 'Chi tiêu' đã trừ lúc Thu cố định; quỹ khác do trigger fin_tx_fund_sync trừ
+const fundOf = t => S.fund.find(f=>f.id===t.fund_id), isSp = t => fundOf(t)?.kind==='Chi tiêu';
+const spFirst = () => [...S.fund].sort((a,b)=>(b.kind==='Chi tiêu')-(a.kind==='Chi tiêu')||a.id-b.id);
+const fundOpts = sel => spFirst().map(f=>`<option value="${f.id}" ${f.id===sel?'selected':''}>${KI[f.kind]} ${esc(f.name)}</option>`).join('');
+window.setTxFund = async (id,el) => { const t=S.tx.find(x=>x.id===id); el.disabled=true;
+  const {error}=await sb.from('fin_tx').update({fund_id:+el.value}).eq('id',id); if(error){ el.disabled=false; el.value=t.fund_id; } err(error);
+  const y=scrollY; toast('Đã chuyển sang '+S.fund.find(f=>f.id==el.value).name); await refresh(); scrollTo(0,y); };
 const refresh = async () => { await load(); render(); };
 
 window.login = async () => {
@@ -119,6 +128,7 @@ function pAdd(){
     <input id="amt" class="in" inputmode="decimal" placeholder="Số tiền (vd 45k, 1.2tr, 120000)" style="font-size:20px;font-weight:700" onkeydown="event.key==='Enter'&&addTx()">
     <div class="chips">${CATS.map(c=>`<button class="chip ${S.cat===c?'on':''}" onclick="setCat('${c}')">${c}</button>`).join('')}</div>
     <div class="g2"><input id="note" class="in" placeholder="Ghi chú (tuỳ chọn)" onkeydown="event.key==='Enter'&&addTx()"><input id="day" class="in" type="date" value="${today()}"></div>
+    <label class="small muted" style="display:block;margin-top:8px">Chi từ quỹ<select id="src" class="in" onchange="S_src(this.value)">${fundOpts(S.src??spFirst()[0]?.id)}</select></label>
     <button class="btn pri" style="width:100%;margin-top:10px" onclick="addTx()">Lưu</button>
   </div>
   <div class="card"><h3>📷 Gửi ảnh hoá đơn</h3><p class="small muted" style="margin:0 0 8px">Chụp bill/màn hình chuyển khoản. Em đọc và ghi giúp trong ngày.</p>
@@ -128,12 +138,13 @@ function pAdd(){
   ${unpaid.length?`<div class="card"><h3>🔔 Sắp đến hạn thanh toán</h3>${unpaid.map(f=>`<div class="item"><div><b>${esc(f.name)}</b><div class="small muted">${vnd(f.amount)} · ${dueTxt(f)}</div></div><button class="btn sm ok" onclick="payFixed(${f.id})">Đã trả</button></div>`).join('')}</div>`:''}
   <div class="card"><h3>Vừa ghi</h3>${recent.length?recent.map(txRow).join(''):'<p class="muted small">Chưa có khoản nào tháng này.</p>'}</div>`;
 }
-const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}${t.receipt?' <span title="Em ghi từ ảnh">📷</span>':''}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
+const txRow = t => `<div class="item"><div><b>${vnd(t.amount)}</b> · ${esc(t.cat)}${t.receipt?' <span title="Em ghi từ ảnh">📷</span>':''}<div class="small muted">${t.d.split('-').reverse().slice(0,2).join('/')}${t.note?' · '+esc(t.note):''}</div><select class="src" aria-label="Quỹ của khoản chi" onchange="setTxFund(${t.id},this)">${fundOpts(t.fund_id)}</select></div><button class="del" onclick="delTx(${t.id})">✕</button></div>`;
 
+window.S_src = v => { S.src=+v; };
 window.addTx = async () => {
   const n=money($('#amt').value); if(!(n>0)) return toast('Nhập số tiền, vd 45k');
-  const {error}=await sb.from('fin_tx').insert({amount:n,cat:S.cat,note:$('#note').value.trim()||null,d:$('#day').value||today()});
-  err(error); toast('Đã lưu '+vnd(n)); await refresh();
+  const {error}=await sb.from('fin_tx').insert({amount:n,cat:S.cat,note:$('#note').value.trim()||null,d:$('#day').value||today(),...($('#src').value?{fund_id:+$('#src').value}:{})});
+  err(error); S.src=null; toast('Đã lưu '+vnd(n)); await refresh();
 };
 // Ảnh: thu nhỏ còn cạnh dài 1600px (JPEG) cho nhẹ, tải lên bucket riêng tư, tạo dòng chờ
 const shrink = f => new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>{ const k=Math.min(1,1600/Math.max(i.width,i.height)), c=document.createElement('canvas');
@@ -160,9 +171,9 @@ function pMonth(){
   const fixedMonthly=S.fixed.filter(f=>f.active).reduce((s,f)=>s+monthly(f),0);
   const thu=S.mv.filter(x=>x.kind==='Rút'), tt=thu.reduce((s,x)=>s+ +x.amount,0), sp=S.fund.filter(f=>f.kind==='Chi tiêu');
   const sv=S.fund.filter(f=>f.kind!=='Chi tiêu'), nap=S.mv.filter(x=>x.kind==='Nạp'&&sv.some(f=>f.id===x.fund_id)), tn=nap.reduce((s,x)=>s+ +x.amount,0);
-  const last=thu[0]?.amount||'', ta=S.adj.reduce((s,x)=>s+ +x.amount,0), rest=S.open+tt+ta-tot, cur=S.month===today().slice(0,7);
+  const last=thu[0]?.amount||'', ta=S.adj.reduce((s,x)=>s+ +x.amount,0), tc=S.tx.filter(isSp).reduce((s,t)=>s+ +t.amount,0), rest=S.open+tt+ta-tc, cur=S.month===today().slice(0,7);
   return `<div class="row" style="justify-content:space-between"><button class="btn sm" onclick="shiftMonth(-1)">‹</button><h1 style="margin:0">Tháng ${+m}/${y}</h1><button class="btn sm" onclick="shiftMonth(1)">›</button></div>
-  <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><div><div class="muted small">Dư đầu tháng</div><b>${vnd(S.open)}</b></div><div><div class="muted small">Thu</div><b style="color:var(--mint)">${vnd(tt+ta)}</b></div><div><div class="muted small">Chi</div><b style="color:var(--red)">${vnd(tot)}</b></div></div>
+  <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><div><div class="muted small">Dư đầu tháng</div><b>${vnd(S.open)}</b></div><div><div class="muted small">Thu</div><b style="color:var(--mint)">${vnd(tt+ta)}</b></div><div><div class="muted small">Chi</div><b style="color:var(--red)">${vnd(tc)}</b></div></div>
     ${tn?`<div class="small muted" style="margin-top:6px">Tiết kiệm thêm tháng này: <b style="color:var(--mint)">${vnd(tn)}</b></div>`:''}
     <div class="row" style="justify-content:space-between;margin-top:10px;border-top:1px dashed #ddd;padding-top:10px"><span class="muted small">Còn lại (theo app)</span><b class="big" style="margin:0">${vnd(rest)}</b></div>
     ${cur?`<div class="g2" style="margin-top:10px"><input id="real" class="in" inputmode="decimal" placeholder="Số dư thật trong TK"><button class="btn" onclick="recon(${rest})">Đối chiếu</button></div>
@@ -180,6 +191,7 @@ function pMonth(){
     ${thu.map(mvRow).join('')}</div>
   <div class="card"><div class="muted small">Tổng đã chi</div><div class="big">${vnd(tot)}</div>
     <div class="small muted">Cố định (quy ra tháng): ${vnd(fixedMonthly)} · Chi linh hoạt: ${vnd(tot-S.tx.filter(t=>t.fixed_id).reduce((s,t)=>s+ +t.amount,0))}</div></div>
+  <div class="card"><h3>Chi từ quỹ nào</h3>${spFirst().map(f=>[f,S.tx.filter(t=>t.fund_id===f.id).reduce((s,t)=>s+ +t.amount,0)]).filter(x=>x[1]).map(([f,v])=>`<div class="row" style="justify-content:space-between;margin:8px 0"><span>${KI[f.kind]} ${esc(f.name)}</span><b>${vnd(v)}</b></div>`).join('')||'<p class="muted small">Chưa có dữ liệu.</p>'}</div>
   <div class="card"><h3>Theo nhóm</h3>${cats.length?cats.map(([c,v])=>`<div style="margin:8px 0"><div class="row" style="justify-content:space-between"><span>${c}</span><b>${vnd(v)}</b></div><div class="bar"><i style="width:${v/tot*100}%"></i></div></div>`).join(''):'<p class="muted small">Chưa có dữ liệu.</p>'}</div>
   <div class="card"><h3>Tất cả (${S.tx.length})</h3>${S.tx.map(txRow).join('')||'<p class="muted small">—</p>'}</div>`;
 }
